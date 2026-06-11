@@ -5498,13 +5498,13 @@ function paintGraphMobile(ctx,w,h){
       const gw = buildWeeksFromEvents(text);
       if(gw && gw.weeks.length){
         GRAPH_WEEKS.weeks = gw.weeks; GRAPH_WEEKS.data = gw.data;
-        return { kind:'events', label:`события → граф (${gw.weeks.length} нед.)` };
+        return { kind:'events', label:`события → граф (${gw.weeks.length} нед.)`, count:gw.weeks.length + ' нед.' };
       }
-      return { kind:'skip', label:'события (пусто)' };
+      return { kind:'skip', label:'события (пусто)', count:'—' };
     }
     // topics_daily.csv → нет со-встречаемости, граф не строим
     if(head.indexOf('bucket_date')>=0 && head.indexOf('topic')>=0){
-      return { kind:'topics', label:'темы по дням' };
+      return { kind:'topics', label:'темы по дням', count:'✓' };
     }
     const result = parseUniversalCSV(text);
     if(result.type === 'unknown' || !result.records.length){
@@ -5513,29 +5513,118 @@ function paintGraphMobile(ctx,w,h){
     importedData[result.type] = { records: result.records, filename:'БД', count: result.records.length };
     const lbl = result.type==='declarations' ? 'декларации'
               : result.type==='announcements' ? 'объявления' : 'новости';
-    return { kind:result.type, label:`${lbl} ${result.records.length}` };
+    return { kind:result.type, label:`${lbl} ${result.records.length}`, count:result.records.length };
+  }
+
+  // Источники: [имя файла, подпись в оверлее].
+  const STEPS = [
+    ['declarations.csv','декларации'],
+    ['announcements.csv','объявления'],
+    ['news.csv','новости'],
+    ['events.csv','события'],
+    ['topics_daily.csv','темы'],
+  ];
+
+  // ── Оверлей загрузки (анимация в стилистике приложения) ──
+  let overlayEl = null;
+  function buildOverlay(){
+    if(overlayEl) return overlayEl;
+    const style = document.createElement('style');
+    style.textContent = `
+      .db-loader{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;
+        background:radial-gradient(130% 130% at 50% 28%, #0F1B16 0%, #0A1410 72%);
+        font-family:var(--mono,monospace);opacity:1;transition:opacity .55s ease}
+      .db-loader.is-hiding{opacity:0;pointer-events:none}
+      .db-loader-card{width:min(340px,86vw);display:flex;flex-direction:column;align-items:center;gap:20px;padding:30px}
+      .db-loader-brand{font-family:var(--serif,Georgia,serif);font-weight:600;font-size:19px;
+        color:var(--ink,#F4F1E8);letter-spacing:-.01em}
+      .db-loader-brand em{color:var(--green-glow,#39D87A);font-style:normal}
+      .db-eq{display:flex;align-items:flex-end;gap:4px;height:46px}
+      .db-eq span{width:5px;height:10px;border-radius:3px;background:var(--green-glow,#39D87A);
+        box-shadow:0 0 10px rgba(57,216,122,.55);animation:dbEq 1s ease-in-out infinite}
+      @keyframes dbEq{0%,100%{height:9px;opacity:.5}50%{height:42px;opacity:1}}
+      .db-loader-title{font-size:10.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;
+        color:var(--ink-3,#6B7872)}
+      .db-steps{width:100%;display:flex;flex-direction:column;gap:10px;margin-top:2px}
+      .db-step{display:flex;align-items:center;gap:11px;font-size:12px;color:var(--ink-3,#6B7872);transition:color .3s}
+      .db-step .db-dot{width:8px;height:8px;border-radius:50%;background:var(--line-2,#2A3D33);flex:none;transition:all .3s}
+      .db-step .db-cnt{margin-left:auto;font-size:11px;color:var(--ink-3,#6B7872);font-variant-numeric:tabular-nums}
+      .db-step.is-active{color:var(--ink,#F4F1E8)}
+      .db-step.is-active .db-dot{background:var(--green-glow,#39D87A);box-shadow:0 0 8px var(--green-glow,#39D87A);animation:dbPulse 1s infinite}
+      .db-step.is-done{color:var(--ink-2,#A8B5AC)}
+      .db-step.is-done .db-dot{background:var(--green-bright,#2BAE5C);box-shadow:0 0 6px rgba(43,174,92,.6)}
+      .db-step.is-fail{color:var(--amber,#D4923E)}
+      .db-step.is-fail .db-dot{background:var(--amber,#D4923E)}
+      @keyframes dbPulse{0%,100%{opacity:1}50%{opacity:.3}}
+      @media (prefers-reduced-motion: reduce){.db-eq span,.db-step.is-active .db-dot{animation:none}}
+    `;
+    document.head.appendChild(style);
+    const delays = [0,.15,.3,.45,.6,.3,.1];
+    const bars = delays.map(d => `<span style="animation-delay:${d}s"></span>`).join('');
+    const rows = STEPS.map(([k,l]) =>
+      `<div class="db-step" data-key="${k}"><i class="db-dot"></i><span>${l}</span><b class="db-cnt"></b></div>`).join('');
+    const o = document.createElement('div');
+    o.className = 'db-loader'; o.id = 'db-loader';
+    o.innerHTML = `<div class="db-loader-card">
+        <div class="db-loader-brand">АгроПоиск<em>.</em>fm</div>
+        <div class="db-eq">${bars}</div>
+        <div class="db-loader-title">Загрузка данных из базы</div>
+        <div class="db-steps">${rows}</div>
+      </div>`;
+    document.body.appendChild(o);
+    overlayEl = o;
+    return o;
+  }
+  function showOverlay(){
+    const o = buildOverlay();
+    o.style.display = 'flex'; o.classList.remove('is-hiding');
+    o.querySelectorAll('.db-step').forEach(s => { s.className = 'db-step'; s.querySelector('.db-cnt').textContent = ''; });
+  }
+  function stepState(key, state, cnt){
+    if(!overlayEl) return;
+    const row = overlayEl.querySelector(`.db-step[data-key="${key}"]`);
+    if(!row) return;
+    row.className = 'db-step' + (state ? ' is-' + state : '');
+    if(cnt != null) row.querySelector('.db-cnt').textContent = cnt;
+  }
+  function hideOverlay(){
+    if(!overlayEl) return;
+    overlayEl.classList.add('is-hiding');
+    setTimeout(() => { if(overlayEl) overlayEl.style.display = 'none'; }, 600);
   }
 
   async function loadFromDB(){
     const statusEl = document.getElementById('import-status');
     const btn = document.getElementById('btn-load-db');
-    const files = ['declarations.csv','announcements.csv','news.csv','events.csv','topics_daily.csv'];
     if(statusEl){ statusEl.textContent='⏳ Загрузка из БД…'; statusEl.style.color='var(--ink-3)'; }
     if(btn) btn.disabled = true;
+    showOverlay();
+    const started = Date.now();
     const messages = []; let ok = 0;
-    for(const f of files){
+    for(const [f] of STEPS){
+      stepState(f, 'active');
       try{
         const r = await fetch(`${API_BASE}/${f}`, { cache:'no-store' });
         if(!r.ok) throw new Error('HTTP '+r.status);
         const txt = await r.text();
         const res = ingestRemoteCsv(txt);
-        if(res.kind !== 'fail'){ ok++; messages.push(res.label); }
-        else console.warn('[АгроПоиск.fm] не распознан', f, ':', res.label);
+        if(res.kind !== 'fail'){
+          ok++; messages.push(res.label);
+          stepState(f, 'done', res.count != null ? res.count : '✓');
+        } else {
+          stepState(f, 'fail', '—');
+          console.warn('[АгроПоиск.fm] не распознан', f, ':', res.label);
+        }
       }catch(err){
+        stepState(f, 'fail', '—');
         console.warn('[АгроПоиск.fm] загрузка из БД не удалась для', f, ':', err.message);
       }
     }
     if(btn) btn.disabled = false;
+    // Минимальная длительность показа, чтобы анимация не «моргала» на быстрой сети.
+    const minShown = 600 - (Date.now() - started);
+    if(minShown > 0) await new Promise(r => setTimeout(r, minShown));
+    hideOverlay();
     if(ok > 0){
       rebuildRealDataFromImports();
       regenerateData();
